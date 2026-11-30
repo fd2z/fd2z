@@ -63,6 +63,12 @@
   </div>
 
   <div class="card">
+    <h2>움직임과 소리</h2>
+    <canvas id="sens" width="1000" height="150" style="width:100%;height:75px;display:block"></canvas>
+    <div class="legend">왼쪽 6개: 가속도 x·y·z, 회전 속도 3축(자이로). 오른쪽: 소리 16대역. 폰을 돌리면 4~6번째 막대가 움직여야 합니다.</div>
+  </div>
+
+  <div class="card">
     <div class="stats">
       <div class="stat"><b id="s-step">0</b><span>겪은 순간</span></div>
       <div class="stat"><b id="s-fps">0</b><span>초당 처리</span></div>
@@ -87,6 +93,16 @@
       <button id="b-flip">카메라 전환</button>
     </div>
     <div class="row">
+      <label class="sel" style="flex-basis:100%">성능 단계
+        <select id="o-preset">
+          <option value="eco">절약 (작은 개체, 초당 5회, 발열 적음)</option>
+          <option value="std" selected>기본 (초당 10회)</option>
+          <option value="high">높음 (2배 큰 개체, 초당 15회)</option>
+          <option value="max">최고 (4배 큰 개체, 초당 30회, 발열 큼)</option>
+          <option value="custom">직접 지정</option>
+        </select></label>
+    </div>
+    <div class="row">
       <label class="sel">잠재 크기
         <select id="o-n"><option>48</option><option selected>96</option><option>192</option><option>384</option></select></label>
       <label class="sel">초당 프레임
@@ -99,7 +115,8 @@
   <div class="card">
     <h2>기억</h2>
     <div class="row">
-      <button id="b-save">이 기기에 저장</button>
+      <button id="b-auto" class="toggle on">자동 저장 켜짐</button>
+      <button id="b-save">지금 저장</button>
       <button id="b-load">불러오기</button>
     </div>
     <div class="row">
@@ -115,7 +132,9 @@
     <summary>이 개체가 하는 일</summary>
     <p>매 순간 입력을 32×32 흑백 영상, 소리 16대역, 움직임 6축으로 줄여 벡터 하나로 만듭니다.</p>
     <p>잠재 상태 z가 두 가지를 예측합니다. 지금의 입력, 그리고 직전 상태로부터 본 지금의 상태입니다. 두 예측의 오차를 합한 에너지를 z를 움직여 줄이고(추론), 남은 오차로 가중치를 고칩니다(학습). 가중치 갱신은 오차와 활동의 곱입니다.</p>
-    <p>‘보기 전의 예상’은 직전 상태만으로 그린 다음 장면입니다. 상상 모드에서는 입력을 끊고 자기 예측만 이어 갑니다.</p>
+    <p>‘보기 전의 예상’은 직전 상태와 지금의 움직임(가속도, 회전)으로 그린 다음 장면입니다. 폰을 돌리면 화면이 어떻게 바뀔지를 움직임에서 배웁니다.</p>
+    <p>상상 모드에서는 카메라 입력을 끊고 자기 예측만 이어 갑니다. 움직임 센서는 계속 읽으므로, 폰을 돌리면 상상 속 장면도 따라 바뀝니다. 가만히 두면 장면도 멈춥니다.</p>
+    <p>배운 것은 가중치에 실시간으로 반영됩니다. 자동 저장이 켜져 있으면 1분마다, 그리고 화면을 벗어날 때 이 기기의 브라우저 저장소에 기록하고, 다음에 열면 이어받습니다. 브라우저 데이터를 지우면 함께 사라지므로 오래 키운 개체는 파일로도 내보내 두세요.</p>
     <p>이 개체는 보기만 하고 행동하지 않습니다. 영상과 소리는 저장하거나 전송하지 않습니다.</p>
   </details>
 </main>
@@ -132,6 +151,7 @@ class Agent {
     const N = this.N;
     this.Wg = new Float32Array(D * N); this.bg = new Float32Array(D);
     this.Wf = new Float32Array(N * N); this.bf = new Float32Array(N);
+    this.Wm = new Float32Array(N * NMOT); this.m = new Float32Array(NMOT);
     const sg = 0.1 / Math.sqrt(N), sf = 0.5 / Math.sqrt(N);
     for (let i = 0; i < this.Wg.length; i++) this.Wg[i] = sg * randn();
     for (let i = 0; i < this.Wf.length; i++) this.Wf[i] = sf * randn();
@@ -159,16 +179,21 @@ class Agent {
     for (let j = 0; j < N; j++) { const e = z[j] - zhat[j]; ez[j] = e; F += e * e; }
     return 0.5 * F;
   }
-  predictNext() {
-    const N = this.N, Wf = this.Wf, bf = this.bf, pp = this.phiPrev, zhat = this.zhat;
+  predictNext(mot) {
+    const N = this.N, Wf = this.Wf, Wm = this.Wm, bf = this.bf, pp = this.phiPrev, zhat = this.zhat, m = this.m;
+    if (mot) m.set(mot); else m.fill(0);
     for (let j = 0; j < N; j++) pp[j] = Math.tanh(this.zPrev[j]);
-    for (let i = 0, k = 0; i < N; i++) { let s = bf[i]; for (let j = 0; j < N; j++, k++) s += Wf[k] * pp[j]; zhat[i] = s; }
+    for (let i = 0, k = 0; i < N; i++) {
+      let s = bf[i]; for (let j = 0; j < N; j++, k++) s += Wf[k] * pp[j];
+      const q = i * NMOT; for (let a = 0; a < NMOT; a++) s += Wm[q + a] * m[a];
+      zhat[i] = s;
+    }
     for (let j = 0; j < N; j++) this.phiTry[j] = Math.tanh(zhat[j]);
     this.generate(this.phiTry, this.prior);
   }
-  step(o, learn) {
+  step(o, learn, mot) {
     const N = this.N, Wg = this.Wg;
-    this.predictNext();
+    this.predictNext(mot);
     this.z.set(this.zhat);
     let F = this.energy(o, this.z, this.phi, this.pred, this.eo, this.ez);
     for (let it = 0; it < this.T; it++) {
@@ -187,19 +212,24 @@ class Agent {
     if (learn) {
       const phi = this.phi, pp = this.phiPrev, eo = this.eo, ez = this.ez, Wf = this.Wf, dc = 1 - this.decay;
       let n1 = 1, n2 = 1;
+      const m = this.m, Wm = this.Wm;
       for (let j = 0; j < N; j++) { n1 += phi[j] * phi[j]; n2 += pp[j] * pp[j]; }
+      for (let a2 = 0; a2 < NMOT; a2++) n2 += m[a2] * m[a2];
       const a = this.etaG / n1, b = this.etaF / n2;
       for (let i = 0, k = 0; i < D; i++) { const e = a * eo[i]; this.bg[i] += e; for (let j = 0; j < N; j++, k++) Wg[k] = Wg[k] * dc + e * phi[j]; }
-      for (let i = 0, k = 0; i < N; i++) { const e = b * ez[i]; this.bf[i] += e; for (let j = 0; j < N; j++, k++) Wf[k] = Wf[k] * dc + e * pp[j]; }
+      for (let i = 0, k = 0; i < N; i++) {
+        const e = b * ez[i]; this.bf[i] += e; for (let j = 0; j < N; j++, k++) Wf[k] = Wf[k] * dc + e * pp[j];
+        const q = i * NMOT; for (let a2 = 0; a2 < NMOT; a2++) Wm[q + a2] = Wm[q + a2] * dc + e * m[a2];
+      }
     }
     this.zPrev.set(this.z); this.steps++;
   }
-  dream() { this.predictNext(); this.zPrev.set(this.zhat); }
-  toJSON() { return { v: 1, N: this.N, D, steps: this.steps, Wg: Array.from(this.Wg), bg: Array.from(this.bg), Wf: Array.from(this.Wf), bf: Array.from(this.bf) }; }
+  dream(mot) { this.predictNext(mot); this.zPrev.set(this.zhat); }
+  toJSON() { return { v: 2, N: this.N, D, steps: this.steps, Wg: Array.from(this.Wg), bg: Array.from(this.bg), Wf: Array.from(this.Wf), bf: Array.from(this.bf), Wm: Array.from(this.Wm) }; }
   load(obj) {
     if (!obj || obj.D !== D || !obj.N) throw new Error("형식이 맞지 않습니다");
     this.N = obj.N; this.init();
-    this.Wg.set(obj.Wg); this.bg.set(obj.bg); this.Wf.set(obj.Wf); this.bf.set(obj.bf); this.steps = obj.steps || 0;
+    this.Wg.set(obj.Wg); this.bg.set(obj.bg); this.Wf.set(obj.Wf); this.bf.set(obj.bf); if (obj.Wm && obj.Wm.length === this.Wm.length) this.Wm.set(obj.Wm); this.steps = obj.steps || 0;
   }
 }
 
@@ -279,6 +309,14 @@ function paint(img, ctx, src, mode) {
   ctx.putImageData(img, 0, 0);
 }
 const diff = new Float32Array(NPIX);
+function drawSens() {
+  const c = $("sens"), g = c.getContext("2d"), W = c.width, H = c.height, cs = getComputedStyle(document.documentElement);
+  g.clearRect(0, 0, W, H); const mid = H / 2, bw = 34, gap = 10;
+  g.strokeStyle = cs.getPropertyValue("--line"); g.lineWidth = 2; g.beginPath(); g.moveTo(0, mid); g.lineTo(6 * (bw + gap), mid); g.stroke();
+  for (let a = 0; a < NMOT; a++) { const v = Math.max(-1.5, Math.min(1.5, S.mot[a])) / 1.5; g.fillStyle = cs.getPropertyValue(a < 3 ? "--mute" : "--acc"); const h = v * (mid - 4); g.fillRect(a * (bw + gap), h > 0 ? mid - h : mid, bw, Math.abs(h) + 2); }
+  const x0 = 6 * (bw + gap) + 40, aw = (W - x0) / NAUD; g.fillStyle = cs.getPropertyValue("--ok");
+  for (let b = 0; b < NAUD; b++) { const v = S.obs[NPIX + b]; g.fillRect(x0 + b * aw, H - 4 - v * (H - 8), aw - 6, v * (H - 8) + 2); }
+}
 
 function fmt(x) { if (x === null || !Number.isFinite(x)) return "–"; return x < 0.001 ? x.toExponential(1) : x.toFixed(4); }
 function drawChart() {
@@ -298,10 +336,10 @@ function tick(now) {
   if (now - S.lastT < 1000 / S.fps - 2) return;
   S.lastT = now;
   if (S.dream) {
-    agent.dream(); paint(imgPred, cPred, agent.prior); cIn.clearRect(0, 0, IMG, IMG); cErr.clearRect(0, 0, IMG, IMG);
+    agent.dream(S.mot); paint(imgPred, cPred, agent.prior); cIn.clearRect(0, 0, IMG, IMG); cErr.clearRect(0, 0, IMG, IMG);
   } else {
     sense();
-    agent.step(S.obs, S.learn);
+    agent.step(S.obs, S.learn, S.mot);
     let eP = 0, eC = 0;
     for (let i = 0; i < D; i++) { const a = S.obs[i] - agent.prior[i]; eP += a * a; if (S.havePrev) { const b = S.obs[i] - S.obsPrev[i]; eC += b * b; } }
     eP /= D; eC /= D;
@@ -312,6 +350,7 @@ function tick(now) {
     for (let i = 0; i < NPIX; i++) diff[i] = S.obs[i] - agent.prior[i];
     paint(imgIn, cIn, S.obs); paint(imgPred, cPred, agent.prior); paint(imgErr, cErr, diff, "err");
   }
+  drawSens();
   S.fpsCount++;
   if (now - S.fpsT >= 1000) {
     S.fpsShown = S.fpsCount * 1000 / (now - S.fpsT); S.fpsCount = 0; S.fpsT = now;
@@ -320,6 +359,7 @@ function tick(now) {
     $("s-step").textContent = agent.steps.toLocaleString("ko-KR"); $("s-fps").textContent = S.fpsShown.toFixed(1);
     $("s-ratio").textContent = ratio === null ? "–" : ratio.toFixed(2); $("s-pred").textContent = fmt(S.emaP); $("s-copy").textContent = fmt(S.emaC);
     $("s-gam").textContent = agent.gamma.toFixed(3); drawChart();
+    if (S.fpsShown < S.fps * 0.8) { S.slow++; if (S.slow === 4) say("기기가 설정한 속도를 따라가지 못하고 있습니다. 성능 단계를 한 칸 낮추세요."); } else if (S.slow >= 4) { S.slow = 0; say("보고 있습니다. 화면을 켜 둔 동안에만 동작합니다."); } else S.slow = 0;
   }
 }
 
@@ -339,21 +379,44 @@ $("start").addEventListener("click", async () => {
 $("b-learn").addEventListener("click", e => { S.learn = !S.learn; e.target.classList.toggle("on", S.learn); e.target.textContent = S.learn ? "학습 켜짐" : "학습 꺼짐"; });
 $("b-dream").addEventListener("click", e => { S.dream = !S.dream; e.target.classList.toggle("on", S.dream); e.target.textContent = S.dream ? "상상 중" : "상상 모드"; S.havePrev = false; });
 $("b-flip").addEventListener("click", async () => { S.facing = S.facing === "environment" ? "user" : "environment"; if (S.stream) await openCamera(); });
-$("o-fps").addEventListener("change", e => { S.fps = +e.target.value; });
-$("o-t").addEventListener("change", e => { agent.T = +e.target.value; });
+$("o-fps").addEventListener("change", e => { S.fps = +e.target.value; S.slow = 0; $("o-preset").value = "custom"; });
+$("o-t").addEventListener("change", e => { agent.T = +e.target.value; $("o-preset").value = "custom"; });
 function resetStats() { S.emaP = S.emaC = null; S.hist = []; S.havePrev = false; drawChart(); }
-$("o-n").addEventListener("change", e => { const T = agent.T; agent = new Agent(+e.target.value); agent.T = T; resetStats(); say2("크기를 바꿔 새 개체로 시작했습니다."); });
-$("b-reset").addEventListener("click", () => { agent.init(); resetStats(); $("s-step").textContent = "0"; say2("처음 상태로 되돌렸습니다."); });
+function setN(n) { if (agent.N === n) return; const T = agent.T; agent = new Agent(n); agent.T = T; resetStats(); $("s-step").textContent = "0"; say2("개체 크기를 바꿔 새 개체로 시작했습니다. 이전에 배운 것은 이어지지 않습니다."); }
+$("o-n").addEventListener("change", e => { setN(+e.target.value); $("o-preset").value = "custom"; });
+const PRESETS = { eco: [48, 5, 5], std: [96, 10, 10], high: [192, 15, 20], max: [384, 30, 20] };
+$("o-preset").addEventListener("change", e => {
+  const p = PRESETS[e.target.value]; if (!p) return;
+  $("o-n").value = String(p[0]); $("o-fps").value = String(p[1]); $("o-t").value = String(p[2]);
+  S.fps = p[1]; agent.T = p[2]; setN(p[0]); S.slow = 0;
+});
+$("b-reset").addEventListener("click", () => { agent.init(); resetStats(); $("s-step").textContent = "0"; say2("처음 상태로 되돌렸습니다. 저장된 기억은 다음 자동 저장 때 덮어씁니다."); });
 
 function idb() { return new Promise((res, rej) => { const r = indexedDB.open("pc-agent", 1); r.onupgradeneeded = () => r.result.createObjectStore("s"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+function snapshot() { return { v: 2, N: agent.N, D, steps: agent.steps, T: agent.T, fps: S.fps, Wg: agent.Wg.slice(), bg: agent.bg.slice(), Wf: agent.Wf.slice(), bf: agent.bf.slice(), Wm: agent.Wm.slice() }; }
+async function saveIDB() { const db = await idb(); await new Promise((res, rej) => { const tx = db.transaction("s", "readwrite"); tx.objectStore("s").put(snapshot(), "agent"); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); db.close(); }
+async function loadIDB() { const db = await idb(); const obj = await new Promise((res, rej) => { const q = db.transaction("s").objectStore("s").get("agent"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); db.close(); return obj; }
+function applyLoaded(obj) {
+  agent.load(obj); if (obj.T) agent.T = obj.T; if (obj.fps) S.fps = obj.fps;
+  $("o-n").value = String(agent.N); $("o-t").value = String(agent.T); $("o-fps").value = String(S.fps); $("o-preset").value = "custom";
+  for (const k in PRESETS) { const p = PRESETS[k]; if (p[0] === agent.N && p[1] === S.fps && p[2] === agent.T) $("o-preset").value = k; }
+  resetStats(); $("s-step").textContent = agent.steps.toLocaleString("ko-KR");
+}
+function clock() { const d = new Date(); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
 $("b-save").addEventListener("click", async () => {
-  try { const db = await idb(); await new Promise((res, rej) => { const tx = db.transaction("s", "readwrite"); tx.objectStore("s").put(agent.toJSON(), "agent"); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
-    say2("저장했습니다. " + agent.steps.toLocaleString("ko-KR") + "번째 순간까지."); } catch (e) { say2("저장하지 못했습니다. 파일로 내보내기를 쓰세요."); }
+  try { await saveIDB(); say2("저장했습니다. " + agent.steps.toLocaleString("ko-KR") + "번째 순간까지."); } catch (e) { say2("저장하지 못했습니다. 파일로 내보내기를 쓰세요."); }
 });
 $("b-load").addEventListener("click", async () => {
-  try { const db = await idb(); const obj = await new Promise((res, rej) => { const q = db.transaction("s").objectStore("s").get("agent"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
-    if (!obj) { say2("저장된 것이 없습니다."); return; } const T = agent.T; agent.load(obj); agent.T = T; $("o-n").value = String(agent.N); resetStats(); say2("불러왔습니다."); } catch (e) { say2("불러오지 못했습니다."); }
+  try { const obj = await loadIDB(); if (!obj) { say2("저장된 것이 없습니다."); return; } applyLoaded(obj); say2("불러왔습니다."); } catch (e) { say2("불러오지 못했습니다."); }
 });
+S.auto = true; S.slow = 0; S.lastSaved = -1;
+$("b-auto").addEventListener("click", e => { S.auto = !S.auto; e.target.classList.toggle("on", S.auto); e.target.textContent = S.auto ? "자동 저장 켜짐" : "자동 저장 꺼짐"; });
+setInterval(async () => {
+  if (!S.auto || !S.running || S.dream || agent.steps === S.lastSaved) return;
+  try { await saveIDB(); S.lastSaved = agent.steps; say2("자동 저장됨 " + clock() + " · " + agent.steps.toLocaleString("ko-KR") + "번째 순간"); } catch (e) { say2("자동 저장에 실패했습니다. 파일로 내보내기를 쓰세요."); }
+}, 60000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && S.auto && agent.steps > 0) saveIDB().catch(() => {}); });
+(async () => { try { const obj = await loadIDB(); if (obj && obj.steps > 0) { applyLoaded(obj); S.lastSaved = agent.steps; say2("이전에 저장된 기억을 이어받았습니다. " + agent.steps.toLocaleString("ko-KR") + "번째 순간부터."); } } catch (e) {} })();
 $("b-export").addEventListener("click", () => {
   try { const blob = new Blob([JSON.stringify(agent.toJSON())], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
     a.download = "pc-agent-" + agent.steps + ".json"; document.body.appendChild(a); a.click(); a.remove(); say2("파일로 내보냈습니다."); } catch (e) { say2("내보내지 못했습니다."); }
