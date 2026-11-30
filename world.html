@@ -84,7 +84,8 @@
     <p><b>세계</b>: 24×24 격자. 왼쪽 절반에는 먹이 A와 위험 타일이 많고, 오른쪽 절반에는 먹이 B와 벽이 많습니다. 먹이는 한쪽에 12개씩으로 드물고, 에너지를 0.3 올리며 200스텝 뒤 다시 자랍니다. A는 같은 자리에, B는 옆 칸에 자랍니다. 위험 타일은 4스텝마다 켜지고 꺼지며, 켜졌을 때 밟으면 에너지를 0.2 잃습니다. 규칙은 개체에게 알려주지 않습니다.</p>
     <p><b>몸</b>: 에너지는 매 스텝 0.004, 움직이면 0.001 더 줄어듭니다. 먹지 않으면 출발 후 100스텝쯤에 죽습니다. 0이 되면 죽고, 가중치를 유지한 채 출발점에서 에너지 0.5로 다시 시작합니다.</p>
     <p><b>감각</b>: 자기 주변 7×7칸, 자기 에너지, 직전 행동. 행동의 가치를 계산할 때는 시야에 배고픔을 곱한 값도 함께 씁니다. 그래서 같은 먹이라도 배고플 때와 배부를 때 다르게 평가할 수 있습니다.</p>
-    <p><b>세계 모델</b>: 세 층의 예측 부호화입니다. ① 조각 층은 시야의 3×3 조각 25개를 각각 특성 8개로 요약합니다(가중치는 모든 조각이 함께 씁니다). 그래서 5×5 크기의 특성 이미지 8장이 나옵니다. ② 시야 모델(32개)은 그 특성 전부와 몸 감각을 예측합니다. ③ 월드 모델(32개)은 천천히 변하며 시야 모델의 상태를 예측합니다. 각 층은 위층의 예측과 자기 과거로 예상을 만들고, 틀린 만큼으로 추론하고, 오차와 활동의 곱으로 가중치를 고칩니다. ‘예상한 것’ 칸은 보기 전에 위에서 아래로 그린 예측입니다. 예상한 특성 이미지는 같은 예측을 조각 층에서 본 것입니다.</p>
+    <p><b>세계 모델</b>: 세 층의 예측 부호화입니다. ① 조각 층은 시야의 3×3 조각 25개를 각각 특성 8개로 요약합니다(가중치는 모든 조각이 함께 씁니다). 그래서 5×5 크기의 특성 이미지 8장이 나옵니다. ② 시야 모델(128개)은 그 특성 전부와 몸 감각을 예측합니다. ③ 월드 모델(32개)은 천천히 변하며 시야 모델의 상태를 예측합니다. 각 층은 위층의 예측과 자기 과거로 예상을 만들고, 틀린 만큼으로 추론하고, 오차와 활동의 곱으로 가중치를 고칩니다. ‘예상한 것’ 칸은 보기 전에 위에서 아래로 그린 예측입니다. 예상한 특성 이미지는 같은 예측을 조각 층에서 본 것입니다.</p>
+    <p><b>정밀도</b>: 조각 층은 타일 종류마다 오차의 무게를 다르게 둡니다. 무게는 그 입력이 얼마나 변동하는지의 역수로, 얼마나 자주 보이는지에서 스스로 정해집니다. 드문 먹이와 위험 타일의 오차가 흔한 빈칸과 벽보다 15~20배 무겁게 계산됩니다. 이 무게는 추론에만 쓰고 가중치 학습의 크기에는 쓰지 않습니다.</p>
     <p><b>10스텝 상상</b>: 지금 상태에서 감각을 끊고, 자기가 고를 법한 행동을 넣어 가며 월드 모델과 시야 모델을 10번 앞으로 돌린 결과입니다. 학습은 한 스텝 앞 예측으로만 하고, 이 상상은 그 모델을 반복해서 쓴 것입니다.</p>
     <p><b>행동</b>: 에너지를 목표값 0.8에 가깝게 유지하는 행동의 가치를, 보상 오차와 입력 활동의 곱으로 배웁니다. 가치 계산은 원래 감각과 세 층의 상태를 모두 봅니다. 호기심 항은 효과가 없어 뺐습니다.</p>
     <p><b>표현 유사도</b>: 두 개체의 시야 모델이 조각 특성을 얼마나 비슷하게 표현하는지를 선형 CKA로 잰 값입니다(0~1). 두 개체는 서로의 가중치를 볼 수 없고 각자 배웁니다.</p>
@@ -134,7 +135,7 @@ class World {
 // layer 2: view model, predicts every patch feature and the body senses
 // layer 3: world model, slow, predicts the view model's state across time
 const PW = VIEW - 2, NP = PW * PW, PD = 9 * NT, K1 = 8, D1 = NP * K1, NB = 1 + NA;
-const MCFG = { N2: 32, N3: 32, T: 10, lam3: 4, rho: 0.98, eta1: 0.02, eta2: 0.08, eta3: 0.05, cap1: 2, cap2: 3, cap3: 2, useRaw: true, useF1: true, useF2: true, useF3: true };
+const MCFG = { N2: 128, N3: 32, T: 10, lam3: 4, rho: 0.98, eta1: 0.02, eta2: 0.08, eta3: 0.05, cap1: 2, cap2: 3, cap3: 2, prec: true, precCap: 20, useRaw: true, useF1: true, useF2: true, useF3: true };
 const PCELL = new Int32Array(NP * 9);
 { let p = 0; for (let cy = 1; cy <= PW; cy++) for (let cx = 1; cx <= PW; cx++, p++) { let c = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++, c++) PCELL[p * 9 + c] = (cy + dy) * VIEW + cx + dx; } }
 // keep each unit's outgoing weights bounded, so a layer cannot hide its error by shrinking its activity
@@ -153,7 +154,7 @@ class Agent {
     this.A3 = f(NA * N3 * N3); this.b3 = f(NA * N3);
     this.cur = mkState(N2, N3); this.tri = mkState(N2, N3);
     this.t2 = f(N2); this.zh3 = f(N3); this.p2prev = f(N2); this.p3prev = f(N3); this.z3prev = f(N3);
-    this.obs = f(DOBS); this.obsPrev = f(DOBS); this.prior = f(NPV); this.p1prior = f(D1); this.cnt = f(VIEW * VIEW);
+    this.obs = f(DOBS); this.obsPrev = f(DOBS); this.prior = f(NPV); this.p1prior = f(D1); this.freq = f(NT).fill(1 / NT); this.pi = f(NT).fill(1); this.cnt = f(VIEW * VIEW);
     for (let p = 0; p < NP; p++) for (let c = 0; c < 9; c++) this.cnt[PCELL[p * 9 + c]]++;
     this.offH = DOBS; this.off1 = DOBS + NPV; this.off1h = this.off1 + D1; this.off2 = this.off1h + D1; this.off3 = this.off2 + N2; this.DQ = this.off3 + N3;
     this.Wq = f(NA * this.DQ); this.qf = f(this.DQ); this.qPrev = f(this.DQ); this.qPrevA = -1; this.reward = 0; this.dead = false;
@@ -173,13 +174,13 @@ class Agent {
   }
   // total prediction error of the three layers for a candidate state
   energy(s) {
-    const N2 = this.N2, N3 = this.N3, o = this.obs, W1 = this.W1, b1 = this.b1, W2 = this.W2, W3 = this.W3, Wb = this.Wb; let F = 0;
+    const N2 = this.N2, N3 = this.N3, o = this.obs, W1 = this.W1, b1 = this.b1, W2 = this.W2, W3 = this.W3, Wb = this.Wb, pi = this.pi; let F = 0;
     for (let i = 0; i < D1; i++) s.p1[i] = Math.tanh(s.z1[i]); for (let i = 0; i < N2; i++) s.p2[i] = Math.tanh(s.z2[i]); for (let i = 0; i < N3; i++) s.p3[i] = Math.tanh(s.z3[i]);
     const p1 = s.p1, p2 = s.p2, p3 = s.p3;
     for (let i = 0, q = 0; i < D1; i++) { let v = this.b2[i]; for (let j = 0; j < N2; j++, q++) v += W2[q] * p2[j]; const e = s.z1[i] - v; s.e1[i] = e; F += e * e; }
     for (let p = 0; p < NP; p++) { const pk = p * K1, pe = p * PD;
       for (let c = 0; c < 9; c++) { const cell = PCELL[p * 9 + c] * NT;
-        for (let t = 0; t < NT; t++) { const d = c * NT + t; let v = b1[d], q = d * K1; for (let k = 0; k < K1; k++) v += W1[q + k] * p1[pk + k]; const e = o[cell + t] - v; s.e0[pe + d] = e; F += e * e; } } }
+        for (let t = 0; t < NT; t++) { const d = c * NT + t; let v = b1[d], q = d * K1; for (let k = 0; k < K1; k++) v += W1[q + k] * p1[pk + k]; const e = o[cell + t] - v; s.e0[pe + d] = e; F += pi[t] * e * e; } } }
     for (let i = 0, q = 0; i < NB; i++) { let v = this.bb[i]; for (let j = 0; j < N2; j++, q++) v += Wb[q] * p2[j]; const e = o[NPV + i] - v; s.eb[i] = e; F += e * e; }
     for (let i = 0, q = 0; i < N2; i++) { let v = this.t2[i]; for (let j = 0; j < N3; j++, q++) v += W3[q] * p3[j]; const e = s.z2[i] - v; s.e2[i] = e; F += e * e; }
     for (let i = 0; i < N3; i++) { const e = s.z3[i] - this.zh3[i]; s.e3[i] = e; F += MCFG.lam3 * e * e; }
@@ -187,6 +188,8 @@ class Agent {
   }
   perceive(learn) {
     const N2 = this.N2, N3 = this.N3, a = this.lastA, o = this.obs, W1 = this.W1, W2 = this.W2, W3 = this.W3, Wb = this.Wb;
+    // precision: how much each kind of tile's error counts = 1 / (how variable that input is). rare tiles are low-variance, so their errors count more
+    if (MCFG.prec) { const fr = this.freq, n = VIEW * VIEW; for (let t = 0; t < NT; t++) { let c = 0; for (let k = 0; k < n; k++) c += o[k * NT + t]; fr[t] += 0.002 * (c / n - fr[t]); const v = fr[t] * (1 - fr[t]) + 1e-4; this.pi[t] = Math.min(MCFG.precCap, Math.max(1, 0.2 / v)); } } else this.pi.fill(1);
     // expectations before looking: each layer predicts from above and from its own past
     for (let i = 0; i < N2; i++) { let v = this.c2[a * N2 + i], q = (a * N2 + i) * N2; for (let j = 0; j < N2; j++) v += this.A2[q + j] * this.p2prev[j]; this.t2[i] = v; }
     for (let i = 0; i < N3; i++) { let v = MCFG.rho * this.z3prev[i] + this.b3[a * N3 + i], q = (a * N3 + i) * N3; for (let j = 0; j < N3; j++) v += this.A3[q + j] * this.p3prev[j]; this.zh3[i] = v; }
@@ -201,13 +204,14 @@ class Agent {
     // inference: settle all three layers together
     for (let it = 0; it < MCFG.T; it++) {
       const tr = this.tri, g = this.gamma, p1 = s.p1, p2 = s.p2, p3 = s.p3;
-      for (let p = 0; p < NP; p++) { const pk = p * K1, pe = p * PD; for (let k = 0; k < K1; k++) { let b = 0; for (let d = 0; d < PD; d++) b += W1[d * K1 + k] * s.e0[pe + d]; const i = pk + k, v = s.z1[i] - g * (s.e1[i] - (1 - p1[i] * p1[i]) * b); tr.z1[i] = v > 8 ? 8 : v < -8 ? -8 : v; } }
+      for (let p = 0; p < NP; p++) { const pk = p * K1, pe = p * PD; for (let k = 0; k < K1; k++) { let b = 0; for (let d = 0; d < PD; d++) b += W1[d * K1 + k] * this.pi[d % NT] * s.e0[pe + d]; const i = pk + k, v = s.z1[i] - g * (s.e1[i] - (1 - p1[i] * p1[i]) * b); tr.z1[i] = v > 8 ? 8 : v < -8 ? -8 : v; } }
       for (let j = 0; j < N2; j++) { let b = 0; for (let i = 0; i < D1; i++) b += W2[i * N2 + j] * s.e1[i]; for (let i = 0; i < NB; i++) b += Wb[i * N2 + j] * s.eb[i]; const v = s.z2[j] - g * (s.e2[j] - (1 - p2[j] * p2[j]) * b); tr.z2[j] = v > 8 ? 8 : v < -8 ? -8 : v; }
       for (let j = 0; j < N3; j++) { let b = 0; for (let i = 0; i < N2; i++) b += W3[i * N3 + j] * s.e2[i]; const v = s.z3[j] - g * (MCFG.lam3 * s.e3[j] - (1 - p3[j] * p3[j]) * b); tr.z3[j] = v > 8 ? 8 : v < -8 ? -8 : v; }
       const F0 = s.F, Ft = this.energy(tr);
       if (Ft <= F0) { this.tri = s; this.cur = s = tr; this.gamma = Math.min(g * 1.1, 1); } else this.gamma = Math.max(g * 0.5, 1e-4);
     }
     // learning: every weight changes by (its own layer's error) x (the activity feeding it)
+    // (precision steers inference only: for a fixed code each input channel's best weights do not depend on its precision, and scaling the step by it made learning diverge)
     if (learn && Number.isFinite(s.F)) {
       const p1 = s.p1, p2 = s.p2, p3 = s.p3;
       for (let p = 0; p < NP; p++) { const pk = p * K1, pe = p * PD; let n = 1; for (let k = 0; k < K1; k++) n += p1[pk + k] * p1[pk + k]; const c = MCFG.eta1 / n;
