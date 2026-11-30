@@ -152,6 +152,7 @@ class Agent {
     this.Wg = new Float32Array(D * N); this.bg = new Float32Array(D);
     this.Wf = new Float32Array(N * N); this.bf = new Float32Array(N);
     this.Wm = new Float32Array(N * NMOT); this.m = new Float32Array(NMOT);
+    this.U = new Float32Array(NMOT * N * N); this.M = new Float32Array(N * N);
     const sg = 0.1 / Math.sqrt(N), sf = 0.5 / Math.sqrt(N);
     for (let i = 0; i < this.Wg.length; i++) this.Wg[i] = sg * randn();
     for (let i = 0; i < this.Wf.length; i++) this.Wf[i] = sf * randn();
@@ -183,8 +184,10 @@ class Agent {
     const N = this.N, Wf = this.Wf, Wm = this.Wm, bf = this.bf, pp = this.phiPrev, zhat = this.zhat, m = this.m;
     if (mot) m.set(mot); else m.fill(0);
     for (let j = 0; j < N; j++) pp[j] = Math.tanh(this.zPrev[j]);
+    const M = this.M, U = this.U, NN = N * N; M.set(Wf);
+    for (let a = 0; a < NMOT; a++) { const ma = m[a]; if (ma === 0) continue; const off = a * NN; for (let k = 0; k < NN; k++) M[k] += ma * U[off + k]; }
     for (let i = 0, k = 0; i < N; i++) {
-      let s = bf[i]; for (let j = 0; j < N; j++, k++) s += Wf[k] * pp[j];
+      let s = bf[i]; for (let j = 0; j < N; j++, k++) s += M[k] * pp[j];
       const q = i * NMOT; for (let a = 0; a < NMOT; a++) s += Wm[q + a] * m[a];
       zhat[i] = s;
     }
@@ -214,22 +217,25 @@ class Agent {
       let n1 = 1, n2 = 1;
       const m = this.m, Wm = this.Wm;
       for (let j = 0; j < N; j++) { n1 += phi[j] * phi[j]; n2 += pp[j] * pp[j]; }
-      for (let a2 = 0; a2 < NMOT; a2++) n2 += m[a2] * m[a2];
+      let mm = 0; for (let a2 = 0; a2 < NMOT; a2++) mm += m[a2] * m[a2];
+      n2 = n2 * (1 + mm) + mm; const U = this.U, NN = N * N;
       const a = this.etaG / n1, b = this.etaF / n2;
       for (let i = 0, k = 0; i < D; i++) { const e = a * eo[i]; this.bg[i] += e; for (let j = 0; j < N; j++, k++) Wg[k] = Wg[k] * dc + e * phi[j]; }
       for (let i = 0, k = 0; i < N; i++) {
         const e = b * ez[i]; this.bf[i] += e; for (let j = 0; j < N; j++, k++) Wf[k] = Wf[k] * dc + e * pp[j];
         const q = i * NMOT; for (let a2 = 0; a2 < NMOT; a2++) Wm[q + a2] = Wm[q + a2] * dc + e * m[a2];
       }
+      for (let a2 = 0; a2 < NMOT; a2++) { const ma = m[a2]; if (ma === 0) continue; const off = a2 * NN;
+        for (let i = 0, k = off; i < N; i++) { const e = b * ez[i] * ma; for (let j = 0; j < N; j++, k++) U[k] += e * pp[j]; } }
     }
     this.zPrev.set(this.z); this.steps++;
   }
   dream(mot) { this.predictNext(mot); this.zPrev.set(this.zhat); }
-  toJSON() { return { v: 2, N: this.N, D, steps: this.steps, Wg: Array.from(this.Wg), bg: Array.from(this.bg), Wf: Array.from(this.Wf), bf: Array.from(this.bf), Wm: Array.from(this.Wm) }; }
+  toJSON() { return { v: 2, N: this.N, D, steps: this.steps, Wg: Array.from(this.Wg), bg: Array.from(this.bg), Wf: Array.from(this.Wf), bf: Array.from(this.bf), Wm: Array.from(this.Wm), U: Array.from(this.U) }; }
   load(obj) {
     if (!obj || obj.D !== D || !obj.N) throw new Error("형식이 맞지 않습니다");
     this.N = obj.N; this.init();
-    this.Wg.set(obj.Wg); this.bg.set(obj.bg); this.Wf.set(obj.Wf); this.bf.set(obj.bf); if (obj.Wm && obj.Wm.length === this.Wm.length) this.Wm.set(obj.Wm); this.steps = obj.steps || 0;
+    this.Wg.set(obj.Wg); this.bg.set(obj.bg); this.Wf.set(obj.Wf); this.bf.set(obj.bf); if (obj.Wm && obj.Wm.length === this.Wm.length) this.Wm.set(obj.Wm); if (obj.U && obj.U.length === this.U.length) this.U.set(obj.U); this.steps = obj.steps || 0;
   }
 }
 
@@ -393,7 +399,7 @@ $("o-preset").addEventListener("change", e => {
 $("b-reset").addEventListener("click", () => { agent.init(); resetStats(); $("s-step").textContent = "0"; say2("처음 상태로 되돌렸습니다. 저장된 기억은 다음 자동 저장 때 덮어씁니다."); });
 
 function idb() { return new Promise((res, rej) => { const r = indexedDB.open("pc-agent", 1); r.onupgradeneeded = () => r.result.createObjectStore("s"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
-function snapshot() { return { v: 2, N: agent.N, D, steps: agent.steps, T: agent.T, fps: S.fps, Wg: agent.Wg.slice(), bg: agent.bg.slice(), Wf: agent.Wf.slice(), bf: agent.bf.slice(), Wm: agent.Wm.slice() }; }
+function snapshot() { return { v: 2, N: agent.N, D, steps: agent.steps, T: agent.T, fps: S.fps, Wg: agent.Wg.slice(), bg: agent.bg.slice(), Wf: agent.Wf.slice(), bf: agent.bf.slice(), Wm: agent.Wm.slice(), U: agent.U.slice() }; }
 async function saveIDB() { const db = await idb(); await new Promise((res, rej) => { const tx = db.transaction("s", "readwrite"); tx.objectStore("s").put(snapshot(), "agent"); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); db.close(); }
 async function loadIDB() { const db = await idb(); const obj = await new Promise((res, rej) => { const q = db.transaction("s").objectStore("s").get("agent"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); db.close(); return obj; }
 function applyLoaded(obj) {
