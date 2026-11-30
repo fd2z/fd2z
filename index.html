@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>예측 부호화 개체</title>
+<style>
+  :root { --bg:#f6f4ef; --card:#ffffff; --ink:#1f2a36; --mute:#6b7480; --line:#e2ddd3; --acc:#9b2d20; --ok:#2f7d4f; --off:#a8a39a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#15181c; --card:#1e2329; --ink:#e8e6e1; --mute:#9aa3ad; --line:#2e353d; --acc:#e07a6a; --ok:#6cc08c; --off:#5c646d; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui,-apple-system,"Noto Sans KR",sans-serif; }
+  main { max-width:560px; margin:0 auto; padding:16px 14px 40px; }
+  h1 { font-size:20px; margin:4px 0 2px; }
+  .sub { color:var(--mute); font-size:13px; margin:0 0 14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px; }
+  .views { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .views figure { margin:0; text-align:center; }
+  .views canvas { width:100%; aspect-ratio:1; image-rendering:pixelated; background:#000; border-radius:8px; display:block; }
+  .views figcaption { font-size:12px; color:var(--mute); margin-top:4px; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px 10px; }
+  .stat b { display:block; font-size:17px; font-variant-numeric:tabular-nums; }
+  .stat span { font-size:12px; color:var(--mute); }
+  #chart { width:100%; height:120px; display:block; }
+  .legend { font-size:12px; color:var(--mute); margin-top:4px; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chip { font-size:12px; padding:3px 9px; border-radius:99px; border:1px solid var(--line); color:var(--mute); }
+  .chip.on { color:var(--ok); border-color:var(--ok); }
+  .chip.err { color:var(--acc); border-color:var(--acc); }
+  button, select { font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:9px 12px; min-height:42px; }
+  button.primary { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; width:100%; font-size:16px; }
+  button.toggle.on { border-color:var(--ok); color:var(--ok); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .row > * { flex:1 1 auto; }
+  label.sel { display:flex; flex-direction:column; font-size:12px; color:var(--mute); gap:3px; flex:1 1 30%; }
+  .msg { font-size:13px; color:var(--mute); min-height:20px; margin-top:8px; }
+  details { font-size:13px; color:var(--mute); }
+  details p { margin:6px 0; }
+  h2 { font-size:13px; font-weight:600; color:var(--mute); margin:0 0 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>예측 부호화 개체</h1>
+  <p class="sub">카메라, 마이크, 움직임을 보고 다음 순간을 예측하며 배웁니다. 모든 계산은 이 기기 안에서만 이루어집니다.</p>
+
+  <div class="card">
+    <button id="start" class="primary">시작</button>
+    <div class="chips" style="margin-top:10px">
+      <span class="chip" id="c-cam">카메라</span>
+      <span class="chip" id="c-mic">마이크</span>
+      <span class="chip" id="c-mot">움직임</span>
+      <span class="chip" id="c-wake">화면 유지</span>
+    </div>
+    <div class="msg" id="msg">시작을 누르면 카메라와 마이크 권한을 묻습니다.</div>
+  </div>
+
+  <div class="card">
+    <div class="views">
+      <figure><canvas id="v-in" width="32" height="32"></canvas><figcaption>실제 입력</figcaption></figure>
+      <figure><canvas id="v-pred" width="32" height="32"></canvas><figcaption>보기 전의 예상</figcaption></figure>
+      <figure><canvas id="v-err" width="32" height="32"></canvas><figcaption>틀린 곳</figcaption></figure>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><b id="s-step">0</b><span>겪은 순간</span></div>
+      <div class="stat"><b id="s-fps">0</b><span>초당 처리</span></div>
+      <div class="stat"><b id="s-ratio">–</b><span>오차 비율</span></div>
+      <div class="stat"><b id="s-pred">–</b><span>예측 오차</span></div>
+      <div class="stat"><b id="s-copy">–</b><span>베끼기 오차</span></div>
+      <div class="stat"><b id="s-gam">–</b><span>추론 걸음</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>오차 비율의 변화</h2>
+    <canvas id="chart" width="1000" height="240"></canvas>
+    <div class="legend">예측 오차 ÷ 베끼기 오차. 점선(1)보다 아래면 직전 장면을 그대로 베끼는 것보다 잘 예측하는 것입니다.</div>
+  </div>
+
+  <div class="card">
+    <h2>조작</h2>
+    <div class="row">
+      <button id="b-learn" class="toggle on">학습 켜짐</button>
+      <button id="b-dream" class="toggle">상상 모드</button>
+      <button id="b-flip">카메라 전환</button>
+    </div>
+    <div class="row">
+      <label class="sel">잠재 크기
+        <select id="o-n"><option>48</option><option selected>96</option><option>192</option><option>384</option></select></label>
+      <label class="sel">초당 프레임
+        <select id="o-fps"><option>5</option><option selected>10</option><option>15</option><option>30</option></select></label>
+      <label class="sel">추론 반복
+        <select id="o-t"><option>5</option><option selected>10</option><option>20</option></select></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>기억</h2>
+    <div class="row">
+      <button id="b-save">이 기기에 저장</button>
+      <button id="b-load">불러오기</button>
+    </div>
+    <div class="row">
+      <button id="b-export">파일로 내보내기</button>
+      <button id="b-import">파일에서 가져오기</button>
+      <button id="b-reset">처음부터</button>
+    </div>
+    <input type="file" id="f-import" accept="application/json,.json" hidden>
+    <div class="msg" id="msg2"></div>
+  </div>
+
+  <details class="card">
+    <summary>이 개체가 하는 일</summary>
+    <p>매 순간 입력을 32×32 흑백 영상, 소리 16대역, 움직임 6축으로 줄여 벡터 하나로 만듭니다.</p>
+    <p>잠재 상태 z가 두 가지를 예측합니다. 지금의 입력, 그리고 직전 상태로부터 본 지금의 상태입니다. 두 예측의 오차를 합한 에너지를 z를 움직여 줄이고(추론), 남은 오차로 가중치를 고칩니다(학습). 가중치 갱신은 오차와 활동의 곱입니다.</p>
+    <p>‘보기 전의 예상’은 직전 상태만으로 그린 다음 장면입니다. 상상 모드에서는 입력을 끊고 자기 예측만 이어 갑니다.</p>
+    <p>이 개체는 보기만 하고 행동하지 않습니다. 영상과 소리는 저장하거나 전송하지 않습니다.</p>
+  </details>
+</main>
+
+<script>
+"use strict";
+const IMG = 32, NPIX = IMG * IMG, NAUD = 16, NMOT = 6, D = NPIX + NAUD + NMOT;
+
+function randn() { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+class Agent {
+  constructor(N) { this.N = N; this.T = 10; this.etaG = 0.05; this.etaF = 0.05; this.decay = 1e-6; this.init(); }
+  init() {
+    const N = this.N;
+    this.Wg = new Float32Array(D * N); this.bg = new Float32Array(D);
+    this.Wf = new Float32Array(N * N); this.bf = new Float32Array(N);
+    const sg = 0.1 / Math.sqrt(N), sf = 0.5 / Math.sqrt(N);
+    for (let i = 0; i < this.Wg.length; i++) this.Wg[i] = sg * randn();
+    for (let i = 0; i < this.Wf.length; i++) this.Wf[i] = sf * randn();
+    this.z = new Float32Array(N); this.zPrev = new Float32Array(N); this.zhat = new Float32Array(N);
+    this.phi = new Float32Array(N); this.phiPrev = new Float32Array(N);
+    this.pred = new Float32Array(D); this.prior = new Float32Array(D);
+    this.eo = new Float32Array(D); this.ez = new Float32Array(N);
+    this.zTry = new Float32Array(N); this.phiTry = new Float32Array(N); this.predTry = new Float32Array(D);
+    this.eoTry = new Float32Array(D); this.ezTry = new Float32Array(N);
+    this.grad = new Float32Array(N); this.back = new Float32Array(N);
+    this.gamma = 0.1; this.steps = 0; this.F = 0;
+  }
+  // pred = Wg * phi + bg
+  generate(phi, out) {
+    const N = this.N, Wg = this.Wg, bg = this.bg;
+    for (let i = 0, k = 0; i < D; i++) { let s = bg[i]; for (let j = 0; j < N; j++, k++) s += Wg[k] * phi[j]; out[i] = s; }
+  }
+  // evaluate energy at z; fills phi, pred, eo, ez
+  energy(o, z, phi, pred, eo, ez) {
+    const N = this.N, zhat = this.zhat;
+    for (let j = 0; j < N; j++) phi[j] = Math.tanh(z[j]);
+    this.generate(phi, pred);
+    let F = 0;
+    for (let i = 0; i < D; i++) { const e = o[i] - pred[i]; eo[i] = e; F += e * e; }
+    for (let j = 0; j < N; j++) { const e = z[j] - zhat[j]; ez[j] = e; F += e * e; }
+    return 0.5 * F;
+  }
+  predictNext() {
+    const N = this.N, Wf = this.Wf, bf = this.bf, pp = this.phiPrev, zhat = this.zhat;
+    for (let j = 0; j < N; j++) pp[j] = Math.tanh(this.zPrev[j]);
+    for (let i = 0, k = 0; i < N; i++) { let s = bf[i]; for (let j = 0; j < N; j++, k++) s += Wf[k] * pp[j]; zhat[i] = s; }
+    for (let j = 0; j < N; j++) this.phiTry[j] = Math.tanh(zhat[j]);
+    this.generate(this.phiTry, this.prior);
+  }
+  step(o, learn) {
+    const N = this.N, Wg = this.Wg;
+    this.predictNext();
+    this.z.set(this.zhat);
+    let F = this.energy(o, this.z, this.phi, this.pred, this.eo, this.ez);
+    for (let it = 0; it < this.T; it++) {
+      const back = this.back, eo = this.eo, phi = this.phi; back.fill(0);
+      for (let i = 0, k = 0; i < D; i++) { const e = eo[i]; for (let j = 0; j < N; j++, k++) back[j] += Wg[k] * e; }
+      for (let j = 0; j < N; j++) this.grad[j] = this.ez[j] - (1 - phi[j] * phi[j]) * back[j];
+      for (let j = 0; j < N; j++) { let v = this.z[j] - this.gamma * this.grad[j]; this.zTry[j] = v > 8 ? 8 : (v < -8 ? -8 : v); }
+      const Ft = this.energy(o, this.zTry, this.phiTry, this.predTry, this.eoTry, this.ezTry);
+      if (Ft <= F) {
+        this.z.set(this.zTry); this.phi.set(this.phiTry); this.pred.set(this.predTry); this.eo.set(this.eoTry); this.ez.set(this.ezTry);
+        F = Ft; this.gamma = Math.min(this.gamma * 1.1, 1.0);
+      } else { this.gamma = Math.max(this.gamma * 0.5, 1e-5); }
+    }
+    if (!Number.isFinite(F)) { this.z.fill(0); this.zPrev.fill(0); this.gamma = 0.05; return; }
+    this.F = F;
+    if (learn) {
+      const phi = this.phi, pp = this.phiPrev, eo = this.eo, ez = this.ez, Wf = this.Wf, dc = 1 - this.decay;
+      let n1 = 1, n2 = 1;
+      for (let j = 0; j < N; j++) { n1 += phi[j] * phi[j]; n2 += pp[j] * pp[j]; }
+      const a = this.etaG / n1, b = this.etaF / n2;
+      for (let i = 0, k = 0; i < D; i++) { const e = a * eo[i]; this.bg[i] += e; for (let j = 0; j < N; j++, k++) Wg[k] = Wg[k] * dc + e * phi[j]; }
+      for (let i = 0, k = 0; i < N; i++) { const e = b * ez[i]; this.bf[i] += e; for (let j = 0; j < N; j++, k++) Wf[k] = Wf[k] * dc + e * pp[j]; }
+    }
+    this.zPrev.set(this.z); this.steps++;
+  }
+  dream() { this.predictNext(); this.zPrev.set(this.zhat); }
+  toJSON() { return { v: 1, N: this.N, D, steps: this.steps, Wg: Array.from(this.Wg), bg: Array.from(this.bg), Wf: Array.from(this.Wf), bf: Array.from(this.bf) }; }
+  load(obj) {
+    if (!obj || obj.D !== D || !obj.N) throw new Error("형식이 맞지 않습니다");
+    this.N = obj.N; this.init();
+    this.Wg.set(obj.Wg); this.bg.set(obj.bg); this.Wf.set(obj.Wf); this.bf.set(obj.bf); this.steps = obj.steps || 0;
+  }
+}
+
+const $ = id => document.getElementById(id);
+const S = { running: false, learn: true, dream: false, fps: 10, facing: "environment", stream: null, audio: null, analyser: null, freq: null,
+  mot: new Float32Array(NMOT), hasMot: false, lastT: 0, obs: new Float32Array(D), obsPrev: new Float32Array(D), havePrev: false,
+  emaP: null, emaC: null, hist: [], fpsCount: 0, fpsT: 0, fpsShown: 0, wake: null };
+let agent = new Agent(96);
+const video = document.createElement("video"); video.playsInline = true; video.muted = true; video.autoplay = true;
+video.setAttribute("playsinline", ""); video.setAttribute("muted", "");
+video.style.cssText = "position:absolute;width:2px;height:2px;opacity:0.01;pointer-events:none;left:0;top:0";
+document.body.appendChild(video);
+const grab = document.createElement("canvas"); grab.width = IMG; grab.height = IMG;
+const gctx = grab.getContext("2d", { willReadFrequently: true });
+const cIn = $("v-in").getContext("2d"), cPred = $("v-pred").getContext("2d"), cErr = $("v-err").getContext("2d");
+const imgIn = cIn.createImageData(IMG, IMG), imgPred = cPred.createImageData(IMG, IMG), imgErr = cErr.createImageData(IMG, IMG);
+
+function chip(id, state) { const el = $(id); el.classList.remove("on", "err"); if (state) el.classList.add(state); }
+function say(t) { $("msg").textContent = t; }
+function say2(t) { $("msg2").textContent = t; }
+
+async function openCamera() {
+  if (S.stream) S.stream.getVideoTracks().forEach(t => t.stop());
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: S.facing, width: { ideal: 320 }, height: { ideal: 240 } }, audio: false });
+    video.srcObject = st; await video.play(); S.stream = st; chip("c-cam", "on"); return true;
+  } catch (e) { chip("c-cam", "err"); return false; }
+}
+async function openMic() {
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const AC = window.AudioContext || window.webkitAudioContext; S.audio = new AC();
+    const src = S.audio.createMediaStreamSource(st); S.analyser = S.audio.createAnalyser(); S.analyser.fftSize = 256; S.analyser.smoothingTimeConstant = 0.3;
+    src.connect(S.analyser); S.freq = new Uint8Array(S.analyser.frequencyBinCount); chip("c-mic", "on"); return true;
+  } catch (e) { chip("c-mic", "err"); return false; }
+}
+async function openMotion() {
+  try {
+    if (typeof DeviceMotionEvent === "undefined") { chip("c-mot", "err"); return false; }
+    if (typeof DeviceMotionEvent.requestPermission === "function") { const r = await DeviceMotionEvent.requestPermission(); if (r !== "granted") { chip("c-mot", "err"); return false; } }
+    window.addEventListener("devicemotion", ev => {
+      const a = ev.accelerationIncludingGravity, r = ev.rotationRate; if (!a) return;
+      S.mot[0] = (a.x || 0) / 10; S.mot[1] = (a.y || 0) / 10; S.mot[2] = (a.z || 0) / 10;
+      if (r) { S.mot[3] = (r.alpha || 0) / 200; S.mot[4] = (r.beta || 0) / 200; S.mot[5] = (r.gamma || 0) / 200; }
+      if (!S.hasMot) { S.hasMot = true; chip("c-mot", "on"); }
+    });
+    return true;
+  } catch (e) { chip("c-mot", "err"); return false; }
+}
+async function keepAwake() {
+  try { if ("wakeLock" in navigator) { S.wake = await navigator.wakeLock.request("screen"); chip("c-wake", "on"); } } catch (e) { chip("c-wake", null); }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.running) keepAwake(); });
+
+function sense() {
+  const o = S.obs;
+  if (S.stream && video.videoWidth) {
+    const w = video.videoWidth, h = video.videoHeight, s = Math.min(w, h);
+    gctx.drawImage(video, (w - s) / 2, (h - s) / 2, s, s, 0, 0, IMG, IMG);
+    const d = gctx.getImageData(0, 0, IMG, IMG).data;
+    for (let i = 0, p = 0; i < NPIX; i++, p += 4) o[i] = (0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2]) / 255 - 0.5;
+  } else { for (let i = 0; i < NPIX; i++) o[i] = 0; }
+  if (S.analyser) {
+    S.analyser.getByteFrequencyData(S.freq); const per = Math.floor(S.freq.length / NAUD);
+    for (let b = 0; b < NAUD; b++) { let s = 0; for (let k = 0; k < per; k++) s += S.freq[b * per + k]; o[NPIX + b] = s / per / 255; }
+  } else { for (let b = 0; b < NAUD; b++) o[NPIX + b] = 0; }
+  for (let m = 0; m < NMOT; m++) o[NPIX + NAUD + m] = S.mot[m];
+}
+
+function paint(img, ctx, src, mode) {
+  const d = img.data;
+  for (let i = 0, p = 0; i < NPIX; i++, p += 4) {
+    if (mode === "err") { const v = Math.min(255, Math.abs(src[i]) * 4 * 255); d[p] = v; d[p + 1] = v * 0.25; d[p + 2] = v * 0.2; }
+    else { let v = (src[i] + 0.5) * 255; v = v < 0 ? 0 : (v > 255 ? 255 : v); d[p] = d[p + 1] = d[p + 2] = v; }
+    d[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+const diff = new Float32Array(NPIX);
+
+function fmt(x) { if (x === null || !Number.isFinite(x)) return "–"; return x < 0.001 ? x.toExponential(1) : x.toFixed(4); }
+function drawChart() {
+  const c = $("chart"), g = c.getContext("2d"), W = c.width, H = c.height; g.clearRect(0, 0, W, H);
+  const cs = getComputedStyle(document.documentElement);
+  const lo = 0, hi = 2, y = v => H - 8 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo) * (H - 16);
+  g.strokeStyle = cs.getPropertyValue("--off"); g.setLineDash([8, 8]); g.lineWidth = 2; g.beginPath(); g.moveTo(0, y(1)); g.lineTo(W, y(1)); g.stroke(); g.setLineDash([]);
+  const h = S.hist; if (h.length < 2) return;
+  g.strokeStyle = cs.getPropertyValue("--acc"); g.lineWidth = 3; g.beginPath();
+  for (let i = 0; i < h.length; i++) { const x = i / (h.length - 1) * W; if (i === 0) g.moveTo(x, y(h[i])); else g.lineTo(x, y(h[i])); }
+  g.stroke();
+}
+
+function tick(now) {
+  if (!S.running) return;
+  requestAnimationFrame(tick);
+  if (now - S.lastT < 1000 / S.fps - 2) return;
+  S.lastT = now;
+  if (S.dream) {
+    agent.dream(); paint(imgPred, cPred, agent.prior); cIn.clearRect(0, 0, IMG, IMG); cErr.clearRect(0, 0, IMG, IMG);
+  } else {
+    sense();
+    agent.step(S.obs, S.learn);
+    let eP = 0, eC = 0;
+    for (let i = 0; i < D; i++) { const a = S.obs[i] - agent.prior[i]; eP += a * a; if (S.havePrev) { const b = S.obs[i] - S.obsPrev[i]; eC += b * b; } }
+    eP /= D; eC /= D;
+    if (S.havePrev && agent.steps > 1) {
+      const k = 0.02; S.emaP = S.emaP === null ? eP : S.emaP + k * (eP - S.emaP); S.emaC = S.emaC === null ? eC : S.emaC + k * (eC - S.emaC);
+    }
+    S.obsPrev.set(S.obs); S.havePrev = true;
+    for (let i = 0; i < NPIX; i++) diff[i] = S.obs[i] - agent.prior[i];
+    paint(imgIn, cIn, S.obs); paint(imgPred, cPred, agent.prior); paint(imgErr, cErr, diff, "err");
+  }
+  S.fpsCount++;
+  if (now - S.fpsT >= 1000) {
+    S.fpsShown = S.fpsCount * 1000 / (now - S.fpsT); S.fpsCount = 0; S.fpsT = now;
+    const ratio = (S.emaP !== null && S.emaC !== null) ? S.emaP / (S.emaC + 1e-7) : null;
+    if (ratio !== null && !S.dream) { S.hist.push(ratio); if (S.hist.length > 600) S.hist.shift(); }
+    $("s-step").textContent = agent.steps.toLocaleString("ko-KR"); $("s-fps").textContent = S.fpsShown.toFixed(1);
+    $("s-ratio").textContent = ratio === null ? "–" : ratio.toFixed(2); $("s-pred").textContent = fmt(S.emaP); $("s-copy").textContent = fmt(S.emaC);
+    $("s-gam").textContent = agent.gamma.toFixed(3); drawChart();
+  }
+}
+
+$("start").addEventListener("click", async () => {
+  if (S.running) { S.running = false; $("start").textContent = "다시 시작"; say("멈췄습니다. 배운 것은 메모리에 남아 있습니다."); return; }
+  if (!S.stream) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { say("이 주소에서는 카메라를 쓸 수 없습니다. https 주소나 localhost에서 열어야 합니다."); chip("c-cam", "err"); chip("c-mic", "err"); }
+    else { say("권한을 요청하는 중입니다."); await openCamera(); await openMic(); }
+    await openMotion();
+  }
+  if (S.audio && S.audio.state === "suspended") { try { await S.audio.resume(); } catch (e) {} }
+  await keepAwake();
+  S.running = true; S.fpsT = performance.now(); S.fpsCount = 0; $("start").textContent = "멈춤";
+  say(S.stream ? "보고 있습니다. 화면을 켜 둔 동안에만 동작합니다." : "카메라가 연결되지 않았습니다. 화면이 회색이면 입력이 비어 있는 것입니다. " + whyNoCam());
+  requestAnimationFrame(tick);
+});
+$("b-learn").addEventListener("click", e => { S.learn = !S.learn; e.target.classList.toggle("on", S.learn); e.target.textContent = S.learn ? "학습 켜짐" : "학습 꺼짐"; });
+$("b-dream").addEventListener("click", e => { S.dream = !S.dream; e.target.classList.toggle("on", S.dream); e.target.textContent = S.dream ? "상상 중" : "상상 모드"; S.havePrev = false; });
+$("b-flip").addEventListener("click", async () => { S.facing = S.facing === "environment" ? "user" : "environment"; if (S.stream) await openCamera(); });
+$("o-fps").addEventListener("change", e => { S.fps = +e.target.value; });
+$("o-t").addEventListener("change", e => { agent.T = +e.target.value; });
+function resetStats() { S.emaP = S.emaC = null; S.hist = []; S.havePrev = false; drawChart(); }
+$("o-n").addEventListener("change", e => { const T = agent.T; agent = new Agent(+e.target.value); agent.T = T; resetStats(); say2("크기를 바꿔 새 개체로 시작했습니다."); });
+$("b-reset").addEventListener("click", () => { agent.init(); resetStats(); $("s-step").textContent = "0"; say2("처음 상태로 되돌렸습니다."); });
+
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open("pc-agent", 1); r.onupgradeneeded = () => r.result.createObjectStore("s"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+$("b-save").addEventListener("click", async () => {
+  try { const db = await idb(); await new Promise((res, rej) => { const tx = db.transaction("s", "readwrite"); tx.objectStore("s").put(agent.toJSON(), "agent"); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+    say2("저장했습니다. " + agent.steps.toLocaleString("ko-KR") + "번째 순간까지."); } catch (e) { say2("저장하지 못했습니다. 파일로 내보내기를 쓰세요."); }
+});
+$("b-load").addEventListener("click", async () => {
+  try { const db = await idb(); const obj = await new Promise((res, rej) => { const q = db.transaction("s").objectStore("s").get("agent"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    if (!obj) { say2("저장된 것이 없습니다."); return; } const T = agent.T; agent.load(obj); agent.T = T; $("o-n").value = String(agent.N); resetStats(); say2("불러왔습니다."); } catch (e) { say2("불러오지 못했습니다."); }
+});
+$("b-export").addEventListener("click", () => {
+  try { const blob = new Blob([JSON.stringify(agent.toJSON())], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = "pc-agent-" + agent.steps + ".json"; document.body.appendChild(a); a.click(); a.remove(); say2("파일로 내보냈습니다."); } catch (e) { say2("내보내지 못했습니다."); }
+});
+$("b-import").addEventListener("click", () => $("f-import").click());
+$("f-import").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { const T = agent.T; agent.load(JSON.parse(await f.text())); agent.T = T; $("o-n").value = String(agent.N); resetStats(); say2("파일에서 가져왔습니다."); } catch (err) { say2("가져오지 못했습니다. " + err.message); }
+  e.target.value = "";
+});
+function whyNoCam() {
+  if (location.protocol === "content:" || location.protocol === "file:") return "이 페이지를 기기에 저장된 파일로 직접 열었습니다(주소가 " + location.protocol + "//로 시작). 이 방식으로는 브라우저가 카메라를 허용하지 않습니다. https 주소에 올린 뒤 그 주소로 열어야 합니다.";
+  if (!window.isSecureContext) return "지금 주소가 https가 아니어서 브라우저가 카메라를 막았습니다. 파일을 직접 열거나 미리보기로 열면 이렇게 됩니다.";
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return "이 브라우저는 카메라 접근을 지원하지 않습니다. 크롬에서 여세요.";
+  return "카메라 권한이 거부됐습니다. 주소창의 자물쇠 아이콘에서 카메라를 허용한 뒤 새로고침하세요.";
+}
+if (location.protocol === "content:" || location.protocol === "file:") { say("파일을 직접 연 상태입니다. 이 방식으로는 카메라와 마이크가 켜지지 않습니다. https 주소에 올려서 여세요."); chip("c-cam", "err"); chip("c-mic", "err"); }
+else if (!window.isSecureContext) { say("지금 주소로는 카메라를 쓸 수 없습니다. https 주소에서 열어야 합니다. (현재: " + location.protocol + ")"); chip("c-cam", "err"); chip("c-mic", "err"); }
+window.__pc = { S, get agent() { return agent; } };
+drawChart();
+</script>
+</body>
+</html>
